@@ -430,7 +430,11 @@ impl Calendar {
         let now = cx.now();
         if self.draft.as_ref().is_some_and(|d| d.area == area) {
             let Some(mut d) = self.draft.take() else { return };
-            let fresh = std::mem::take(&mut d.fresh);
+            let fresh = d.fresh > 0;
+            d.fresh = d.fresh.saturating_sub(1);
+            if fresh {
+                ui.ctx().request_repaint();
+            }
             let mut more = false;
             let mut pp = Pop::long("draft", "calendar-plus", "New event").wide(290.0).confirm(Some("Add")).can(!d.form.title.trim().is_empty());
             if let Some(p) = d.at {
@@ -511,10 +515,10 @@ impl Calendar {
 
 impl Draft {
     pub fn new(area: Area, a: i64, b: i64, plan: &crate::plan::Plan, at: Option<egui::Pos2>) -> Draft {
-        Draft { area, form: Form { start: a, end: b.max(a + 5 * MINUTE), calendar: plan.usual_calendar(), ..Default::default() }, at, fresh: true }
+        Draft { area, form: Form { start: a, end: b.max(a + 5 * MINUTE), calendar: plan.usual_calendar(), ..Default::default() }, at, fresh: 3 }
     }
     pub fn whole(area: Area, d: jiff::civil::Date, plan: &crate::plan::Plan, now: &Now, at: Option<egui::Pos2>) -> Draft {
-        Draft { area, form: Form { start: day_start(d, now), end: day_start(add_days(d, 1), now), days: Some((d, d)), calendar: plan.usual_calendar(), ..Default::default() }, at, fresh: true }
+        Draft { area, form: Form { start: day_start(d, now), end: day_start(add_days(d, 1), now), days: Some((d, d)), calendar: plan.usual_calendar(), ..Default::default() }, at, fresh: 3 }
     }
     pub fn occ(&self, hue: f32) -> Occ {
         let f = &self.form;

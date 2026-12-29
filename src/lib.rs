@@ -34,7 +34,8 @@ pub struct Draft {
     pub form: Form,
     /// Where its editor stands.
     pub at: Option<Pos2>,
-    pub fresh: bool,
+    /// For so many pictures the title takes the keys: a pop-up can't have them in its first one.
+    pub fresh: u8,
 }
 
 pub struct Sight {
@@ -257,7 +258,7 @@ impl Calendar {
         let mut to = None;
         let mut ex = std::mem::replace(&mut self.ex, Timed::new(&[], vec![], list, |_, l, s, p| Explorer::new(Box::new(l), s, p)));
         ex.strip(ui, cx, area, &[p.scale], &now, &|d| full.contains(&d), |ui| {
-            let wide = 384.0;
+            let wide = 430.0;
             let room = ui.available_width();
             if room > wide {
                 ui.add_space(room - wide);

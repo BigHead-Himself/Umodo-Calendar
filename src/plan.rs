@@ -163,7 +163,7 @@ impl Plan {
         };
         let shift = start - t.time("start").unwrap_or(start);
         // Pieces count from the beginning, so that they move with it.
-        let blocks = t.whole("blocks").as_array().map(|a| a.iter().filter_map(|b| Some((start + b[0].as_i64()? * MINUTE, start + (b[0].as_i64()? + b[1].as_i64()?) * MINUTE))).collect()).unwrap_or_default();
+        let blocks = t.whole("blocks")["pieces"].as_array().map(|a| a.iter().filter_map(|b| Some((start + b[0].as_i64()? * MINUTE, start + (b[0].as_i64()? + b[1].as_i64()?) * MINUTE))).collect()).unwrap_or_default();
         let _ = shift;
         Occ { id: t.id.clone(), of, title: t.title().into(), icon, start, end, days: None, repeats: Repeat::read(t.whole("repeats")).is_some(), hue, calendar, place: t.text("place").into(), shows: Shows::read(t.text("shows")), blocks, people: t.list("people") }
     }
@@ -315,7 +315,7 @@ impl Plan {
                     let b = l.iter().map(|b| b.1).max().unwrap_or(o.end);
                     let first = t.time("start").unwrap_or(o.start);
                     let start = if whole { first + a - o.start } else { a };
-                    let v = if l.len() > 1 { json!(l.iter().map(|x| [(x.0 - a) / MINUTE, (x.1 - x.0) / MINUTE]).collect::<Vec<_>>()) } else { Value::Null };
+                    let v = if l.len() > 1 { json!({"pieces": l.iter().map(|x| [(x.0 - a) / MINUTE, (x.1 - x.0) / MINUTE]).collect::<Vec<_>>()}) } else { Value::Null };
                     (obj(json!({"start": utc_text(start), "end": utc_text(start + b - a), "blocks": v})), a)
                 }
                 Change::Gone => (Map::new(), o.start),
