@@ -21,6 +21,16 @@ fn said(w: &World, text: &str) -> usize {
 #[test]
 fn events() {
     let w = World::with("calendar", vec![umodo_calendar::app]);
+    // It is always there: without any of its areas, the core knows what goes on now.
+    let mut q = w.window("launcher", "main", json!({}));
+    q.shell.apps.wake();
+    assert!(q.shell.apps.running.contains_key("calendar"));
+    let coffee = json!({"title": "Coffee", "start": "2026-11-18T14:20:00Z", "end": "2026-11-18T14:50:00Z"});
+    let id = w.call("calendar", "item.say", json!({"acts": [{"is": "event", "set": coffee}]}))[0].clone();
+    until(&mut q, "it says what goes on", |_| w.held("calendar:") == ["calendar:busy", "calendar:now/Coffee"]);
+    w.call("calendar", "item.say", json!({"acts": [{"item": id, "gone": true}]}));
+    until(&mut q, "it is over", |_| w.held("calendar:").is_empty());
+    drop(q);
     let mut q = w.window("calendar", "explore", json!({}));
     q.size(1500.0, 900.0);
     until(&mut q, "the week is there", |q| q.says("Wed 18") && q.says("Color test"));

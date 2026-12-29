@@ -72,7 +72,8 @@ pub struct Calendar {
     pub theme: Theme,
     going: Option<Area>,
     /// What takes place now, what comes soon, and when that was looked up.
-    around: (i64, Vec<String>),
+    /// The contexts of what goes on now.
+    held: Vec<String>,
     reminded: i64,
 }
 
@@ -100,7 +101,7 @@ pub fn app() -> Box<dyn App> {
         task_find: String::new(),
         theme: Theme::default(),
         going: None,
-        around: (0, vec![]),
+        held: vec![],
         reminded: 0,
     })
 }
@@ -485,6 +486,7 @@ impl App for Calendar {
                 Setting::new("Month", "weeks", "Numbers of the weeks", "At the left of each week", SetBy::Switch, json!(true)),
             ],
             tips: vec!["Drag over free time to make an event.".into(), "With an event selected, drag with Shift over free time to give it more, also after a gap. With Alt you take time away.".into(), "Hold Alt and turn the wheel to make the hours taller.".into()],
+            awake: true,
             ..Manifest::new("calendar", "Calendar", "calendar-days", 160.0, "Events, and whatever else has a time in other apps")
         }
     }
@@ -494,12 +496,52 @@ impl App for Calendar {
         self.ex.ex.shelve(folder.as_deref(), seeks());
         self.event(cx, "settings", &Value::Null);
         self.reminded = cx.now().at;
-        // Events begin and end without anybody touching anything.
-        let w = cx.waker.clone();
-        std::thread::spawn(move || loop {
-            std::thread::sleep(std::time::Duration::from_secs(20));
-            w.wake();
-        });
+    }
+
+    /// Reminders, and what goes on now. The next one is when something begins or ends.
+    fn beat(&mut self, cx: &mut Cx) -> Option<f64> {
+        self.plan.items.keep(cx);
+        let now = cx.now();
+        let l = self.plan.between(cx, now.at - DAY, now.at + 8 * DAY);
+        let mut next = now.at + 10 * MINUTE;
+        let mut then = |t: i64| if t > now.at { next = next.min(t) };
+        let mut held = vec![];
+        for o in l.iter().filter(|o| o.days.is_none()) {
+            for p in o.pieces() {
+                then(p.0);
+                then(p.1);
+                if p.0 <= now.at && now.at < p.1 {
+                    held.push(format!("calendar:now/{}", o.title));
+                    if o.shows == Shows::Busy {
+                        held.push("calendar:busy".into());
+                    }
+                }
+            }
+            then(o.start - 15 * MINUTE);
+            if o.start > now.at && o.start <= now.at + 15 * MINUTE {
+                held.push(format!("calendar:soon/{}", o.title));
+            }
+        }
+        // Reminders that have come since the last time.
+        for o in &l {
+            let Some(t) = self.plan.items.get(&o.id).filter(|t| !t.whole("reminders").is_null()) else { continue };
+            for m in Form::of(o, Some(t)).reminders {
+                let at = o.start - m * MINUTE;
+                then(at);
+                if at > self.reminded && at <= now.at {
+                    cx.remind("bell", &o.title, &if m == 0 { "now".to_string() } else { format!("in {}", editor::say_before(m).trim_end_matches(" before")) });
+                }
+            }
+        }
+        self.reminded = self.reminded.max(now.at);
+        for h in &held {
+            cx.context(h);
+        }
+        if held != self.held {
+            self.held = held;
+            cx.waker.wake();
+        }
+        Some((next - now.at) as f64 / SECOND as f64 + 0.05)
     }
 
     fn event(&mut self, cx: &mut Cx, name: &str, with: &Value) {
@@ -547,37 +589,6 @@ impl App for Calendar {
 
     fn tick(&mut self, cx: &mut Cx) {
         self.plan.items.keep(cx);
-        let now = cx.now();
-        if self.around.0 != now.at / (20 * SECOND) + self.plan.mark() as i64 {
-            let l = self.plan.between(cx, now.at - DAY, now.at + 8 * DAY);
-            let mut c = vec![];
-            for o in l.iter().filter(|o| o.days.is_none()) {
-                if o.pieces().iter().any(|p| p.0 <= now.at && now.at < p.1) {
-                    c.push(format!("calendar:now/{}", o.title));
-                    if o.shows == Shows::Busy {
-                        c.push("calendar:busy".into());
-                    }
-                }
-                if o.start > now.at && o.start <= now.at + 15 * MINUTE {
-                    c.push(format!("calendar:soon/{}", o.title));
-                }
-            }
-            // Reminders that have come since the last time.
-            for o in &l {
-                let Some(t) = self.plan.items.get(&o.id).filter(|t| !t.whole("reminders").is_null()) else { continue };
-                for m in Form::of(o, Some(t)).reminders {
-                    let at = o.start - m * MINUTE;
-                    if at > self.reminded && at <= now.at {
-                        cx.toast("bell", format!("{}, {}", o.title, if m == 0 { "now".to_string() } else { format!("in {}", editor::say_before(m).trim_end_matches(" before")) }));
-                    }
-                }
-            }
-            self.reminded = self.reminded.max(now.at);
-            self.around = (now.at / (20 * SECOND) + self.plan.mark() as i64, c);
-        }
-        for c in &self.around.1 {
-            cx.context(c);
-        }
         if !self.over.is_empty() {
             cx.context(&format!("calendar:over/{}", self.over));
         }
@@ -611,6 +622,8 @@ impl App for Calendar {
             }
         }
         if v.is_main() {
+            // The line that says when it is goes on.
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(20));
             self.short_editor(ui, cx, a);
             self.ask_which(ui, cx);
             self.side_pops(ui, cx);

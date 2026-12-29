@@ -23,8 +23,11 @@ them are crates of Umodo-Core, pinned to one commit in `Cargo.toml` (`rev`) and 
 ```
 cargo test
 cargo build --release
-target/release/calendar --manifest
 ```
 
-The last line writes the app's manifest. Umodo starts the app from its package, a folder `packages/apps/calendar` with
-`manifest.json` in its home; `umodo-pack` in Umodo-Core makes it.
+Umodo starts the app from its package. `umodo-pack` in Umodo-Core asks the program what it is (`--manifest`), makes the
+package and puts it into a main folder, at `packages/apps/main/calendar/<version>`:
+
+```
+umodo-pack target/release/calendar.exe --to <main folder>
+```
