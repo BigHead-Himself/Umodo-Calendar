@@ -2,10 +2,10 @@
 
 use crate::repeat::{Repeat, Unit};
 use jiff::civil::{Date, DateTime};
-use metalcore::widgets::time::add_days;
 use serde_json::{Map, Value, json};
 use umodo_formats::time::{Now, utc_text};
-use umodo_kit::micros;
+use umodo_formats::words::day::add_days;
+use umodo_sdk::kit::micros;
 
 /// "DTSTART;TZID=Europe/Berlin" with "20261118T093000".
 fn when(name: &str, v: &str, now: &Now) -> Option<Result<i64, Date>> {

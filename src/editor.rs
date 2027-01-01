@@ -2,14 +2,17 @@
 
 use crate::plan::{Change, Occ, Of, Shows, Which, obj};
 use crate::repeat::{Repeat, Unit};
-use crate::{Calendar, Draft};
-use egui::{Ui, pos2};
-use metalcore::widgets::time::{add_days, days_between};
-use metalcore::{Btn, Choice, Day, Drop, Field, Metal, Num, Pop, Tags, TimeBox, pop, toggle};
+use crate::{Calendar, Draft, Near};
+use jiff::civil::Date;
 use serde_json::{Map, Value, json};
-use trakore::{HOUR, MINUTE};
 use umodo_formats::time::{Now, utc_text};
-use umodo_kit::{Thing, at_day, day_of, day_start, ms_of_day};
+use umodo_formats::types::record::{HOUR, MINUTE};
+use umodo_formats::words::day::{add_days, days_between};
+use umodo_formats::words::{WEEKDAYS, duration};
+use umodo_sdk::color::theme;
+use umodo_sdk::kit::{Thing, at_day, day_of, day_start, ms_of_day};
+use umodo_sdk::parts::{Btn, Choice, Day, Drop, Field, Num, Pop, Tags, TimeBox, pop, row, show, toggle};
+use umodo_sdk::ui::Ui;
 use umodo_sdk::{Area, Cx};
 
 /// What can be said about an event.
@@ -18,7 +21,7 @@ pub struct Form {
     pub title: String,
     pub start: i64,
     pub end: i64,
-    pub days: Option<(jiff::civil::Date, jiff::civil::Date)>,
+    pub days: Option<(Date, Date)>,
     pub repeats: Option<Repeat>,
     pub calendar: String,
     pub place: String,
@@ -28,6 +31,15 @@ pub struct Form {
     pub shows: Shows,
     pub notes: String,
     pub tags: Vec<String>,
+}
+
+/// The form of an event, as it was and as it is now.
+pub struct Open {
+    pub key: String,
+    was: Form,
+    new: Form,
+    /// It was changed in the panel last, not beside the event.
+    panel: bool,
 }
 
 /// "10 min before"
@@ -95,31 +107,31 @@ impl Form {
 }
 
 impl Calendar {
-    /// The rows of the editor: the first four, or all.
-    fn rows(&mut self, ui: &mut Ui, now: &Now, f: &mut Form, of: Of, all: bool, fresh: bool) -> bool {
+    /// The rows of the editor: the first four, or all. `new`: its title is asked for first.
+    fn rows(&mut self, ui: &mut Ui, now: &Now, f: &mut Form, of: Of, all: bool, new: bool) -> bool {
         let w = ui.available_width();
         let today = day_of(now.at, now);
         let mut enter = false;
         if of == Of::Event || of == Of::Task {
-            let r = Field::new(&mut f.title).faint("Title").wide(w).focus(fresh).show(ui);
-            enter = r.entered;
+            let b = Field::new(&mut f.title).faint("Title").wide(w);
+            enter = if new { b.first() } else { b }.show(ui).entered;
         } else {
             ui.strong_text(&f.title);
         }
-        let day = |ui: &mut Ui, d: jiff::civil::Date, tip: &str| {
+        let day = |ui: &mut Ui, d: Date, tip: &str| {
             let mut x = Some(d);
             Day::new(&mut x, today).tip(tip).show(ui);
             x.unwrap_or(d)
         };
         if let Some((a, b)) = f.days {
-            metalcore::row(ui, |ui| {
+            row(ui, |ui| {
                 ui.faint("From");
                 let x = day(ui, a, "The first day");
                 if x != a {
                     f.days = Some((x, add_days(x, days_between(a, b))));
                 }
             });
-            metalcore::row(ui, |ui| {
+            row(ui, |ui| {
                 ui.faint("To");
                 let y = day(ui, b, "The last day");
                 if y != b {
@@ -129,7 +141,7 @@ impl Calendar {
         } else {
             let (da, db) = (day_of(f.start, now), day_of(f.end, now));
             let long = f.end - f.start;
-            metalcore::row(ui, |ui| {
+            row(ui, |ui| {
                 ui.faint("From");
                 let x = day(ui, da, "The day it starts");
                 let mut ms = ms_of_day(f.start, now);
@@ -139,7 +151,7 @@ impl Calendar {
                     f.end = f.start + long;
                 }
             });
-            metalcore::row(ui, |ui| {
+            row(ui, |ui| {
                 ui.faint("To");
                 let y = if db != da { day(ui, db, "The day it ends") } else { db };
                 let mut ms = ms_of_day(f.end, now);
@@ -149,7 +161,7 @@ impl Calendar {
                     // A time before it starts is one of the next day.
                     f.end = if e <= f.start { at_day(add_days(y, 1), ms, now) } else { e };
                 }
-                ui.faint(&metalcore::widgets::lanes::duration((f.end - f.start) as f64));
+                ui.faint(&duration((f.end - f.start) as f64));
             });
         }
         if of == Of::Meal {
@@ -170,9 +182,8 @@ impl Calendar {
         }
         let l: Vec<(String, String)> = self.plan.calendars().iter().map(|c| (c.id.clone(), c.title().to_string())).collect();
         let mut n = l.iter().position(|c| c.0 == f.calendar);
-        metalcore::row(ui, |ui| {
-            let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, self.theme.row()), egui::Sense::hover());
-            ui.painter().circle_filled(r.center(), 4.5, self.theme.hue(self.plan.hue(&f.calendar)));
+        row(ui, |ui| {
+            show::point(ui, theme().hue(self.plan.hue(&f.calendar)), "");
             Drop::new(l.iter().map(|c| Choice::new("", c.1.as_str()))).faint("Calendar").tip("Which calendar it is in").wide(ui.available_width()).show(ui, &mut n);
         });
         if let Some(n) = n {
@@ -195,7 +206,7 @@ impl Calendar {
             f.reminders.sort();
             f.reminders.dedup();
         }
-        metalcore::row(ui, |ui| {
+        row(ui, |ui| {
             ui.faint("Shows as");
             let mut n = f.shows as usize;
             if toggle::cycle(ui, &mut n, &Shows::ALL).clicked() {
@@ -222,7 +233,7 @@ impl Calendar {
         let mut l = vec![Choice::new("", "Never")];
         l.extend(simple.iter().map(|s| Choice::new("", s.say())));
         l.push(Choice::new("sliders-horizontal", "A rule of its own"));
-        metalcore::row(ui, |ui| {
+        row(ui, |ui| {
             ui.ent("repeat", "Repeats");
             Drop::new(l).tip("When it happens again").wide(ui.available_width()).show(ui, &mut n);
         });
@@ -237,7 +248,7 @@ impl Calendar {
         }
         let Some(r) = f.repeats.as_mut().filter(|_| own) else { return };
         ui.indent("rule", |ui| {
-            metalcore::row(ui, |ui| {
+            row(ui, |ui| {
                 ui.faint("Every");
                 let mut e = r.every as f64;
                 ui.add(Num::new(&mut e).step(1.0).range(1.0, 99.0));
@@ -250,8 +261,8 @@ impl Calendar {
             });
             if r.unit == Unit::Week {
                 ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
-                    for (n, name) in metalcore::widgets::graph::WEEKDAYS.iter().enumerate() {
+                    ui.gap(2.0, 2.0);
+                    for (n, name) in WEEKDAYS.iter().enumerate() {
                         let on = r.days.contains(&(n as u8));
                         if ui.add(Btn::new(&name[..2]).small().on(on).tip("On this day")).clicked() {
                             if on { r.days.retain(|d| *d != n as u8) } else { r.days.push(n as u8); r.days.sort(); }
@@ -261,7 +272,7 @@ impl Calendar {
             } else {
                 r.days.clear();
             }
-            metalcore::row(ui, |ui| {
+            row(ui, |ui| {
                 ui.faint("Ends");
                 let mut n = Some(if r.until.is_some() { 1 } else if r.count.is_some() { 2 } else { 0 });
                 let was = n;
@@ -286,34 +297,48 @@ impl Calendar {
     }
 
     /// The form of what is selected. It is written down once nobody types in it any more.
-    fn edit(&mut self, ui: &mut Ui, cx: &mut Cx, area: Area, o: &Occ, all: bool, fresh: bool) -> bool {
+    fn edit(&mut self, ui: &mut Ui, cx: &mut Cx, area: Area, o: &Occ, panel: bool) -> bool {
         let now = cx.now();
         let key = o.key();
         let is = Form::of(o, self.plan.items.get(&o.id));
         let mut e = match self.open_form.take() {
+            Some(f) if f.key == key && (f.was == is || self.ask.is_some()) => f,
             // Something else has changed it meanwhile, or another one is selected.
-            Some(f) if f.0 == key && (f.1 == is || self.ask.is_some()) => f,
-            Some(f) => {
-                if f.1 != f.2 && self.ask.is_none() && f.0 != key {
-                    let old = self.plan.find(cx, &f.0);
-                    if let Some(old) = old {
-                        self.write(cx, area, &old, &f.1, &f.2);
-                    }
+            f => {
+                if let Some(f) = f.filter(|f| f.key != key) {
+                    self.put_down(cx, area, f);
                 }
-                (key.clone(), is.clone(), is)
+                Open { key: key.clone(), was: is.clone(), new: is, panel }
             }
-            None => (key.clone(), is.clone(), is),
         };
-        let enter = ui.push_id(&key, |ui| self.rows(ui, &now, &mut e.2, o.of, all, fresh)).inner;
-        let (was, new) = (e.1.clone(), e.2.clone());
+        let before = e.new.clone();
+        let enter = ui.push_id(&key, |ui| self.rows(ui, &now, &mut e.new, o.of, panel, false)).inner;
+        if e.new != before {
+            e.panel = panel;
+        }
+        let ready = e.was != e.new && self.ask.is_none() && (enter || e.panel == panel && !ui.ctx().is_writing());
+        let (was, new) = (e.was.clone(), e.new.clone());
         self.open_form = Some(e);
-        if was != new && self.ask.is_none() && (enter || !metalcore::is_writing(ui.ctx())) {
+        if ready {
             self.write(cx, area, o, &was, &new);
             if self.ask.is_none() {
                 self.open_form = None;
             }
         }
         enter
+    }
+
+    /// Writes down what was typed into a form that goes away. What is selected stays so.
+    fn put_down(&mut self, cx: &mut Cx, area: Area, f: Open) {
+        if f.was == f.new || self.ask.is_some() {
+            return;
+        }
+        let Some(o) = self.plan.find(cx, &f.key) else { return };
+        let chosen = self.sights.get(&area).and_then(|s| s.chosen.clone()).filter(|c| *c != f.key);
+        self.write(cx, area, &o, &f.was, &f.new);
+        if let Some(c) = chosen {
+            self.choose(area, &c);
+        }
     }
 
     fn write(&mut self, cx: &mut Cx, area: Area, o: &Occ, was: &Form, new: &Form) {
@@ -351,8 +376,8 @@ impl Calendar {
         }
         if let Some(k) = self.plan.change(cx, o, &c, Which::All) {
             self.choose(area, &k);
-            if self.short.as_ref().is_some_and(|s| s.0 == o.key()) {
-                self.short = self.short.take().map(|s| (k, s.1));
+            if self.short.as_ref() == Some(&o.key()) {
+                self.short = Some(k);
             }
         } else if c == Change::Gone {
             self.short = None;
@@ -393,19 +418,19 @@ impl Calendar {
 
     pub fn event_editor(&mut self, ui: &mut Ui, cx: &mut Cx, area: Area) {
         let Some(o) = self.sights.get(&area).and_then(|s| s.chosen.clone()).and_then(|k| self.plan.find(cx, &k)) else {
-            metalcore::show::nothing(ui, "calendar-plus", "Nothing is selected", "Click an event to see all of it, or drag over free time to make one.");
+            show::nothing(ui, "calendar-plus", "Nothing is selected", "Click an event to see all of it, or drag over free time to make one.");
             return;
         };
         if o.of != Of::Event {
             let n = Of::OTHERS.iter().find(|x| x.0 == o.of).map_or(("", ""), |x| (x.1, x.2));
-            metalcore::show::chip(ui, n.1, n.0, Some(o.hue));
+            show::chip(ui, n.1, n.0, Some(o.hue));
         }
-        self.edit(ui, cx, area, &o, true, false);
+        self.edit(ui, cx, area, &o, true);
         if o.of == Of::Meal && !o.place.is_empty() {
             ui.faint(&o.place);
         }
         ui.add_space(6.0);
-        metalcore::row(ui, |ui| {
+        row(ui, |ui| {
             if ui.add(Btn::new(if o.of == Of::Event { "Delete" } else { "Take its time away" }).icon(if o.of == Of::Event { "trash-2" } else { "calendar-x" }).hot("Delete").danger().tip(if o.of == Of::Event { "Ctrl+Z brings it back" } else { "It stays in its own app" })).clicked() {
                 self.change(cx, area, &o, Change::Gone);
             }
@@ -425,31 +450,25 @@ impl Calendar {
         }
     }
 
-    /// The first rows beside a block: for a new event, or after two clicks.
-    pub fn short_editor(&mut self, ui: &mut Ui, cx: &mut Cx, area: Area) {
+    /// The first rows beside an event: for a new one, or after two clicks.
+    pub fn short_editor(&mut self, ui: &mut Ui, cx: &mut Cx, area: Area, near: Option<Near>) {
         let now = cx.now();
-        if self.draft.as_ref().is_some_and(|d| d.area == area) {
-            let Some(mut d) = self.draft.take() else { return };
-            let fresh = d.fresh > 0;
-            d.fresh = d.fresh.saturating_sub(1);
-            if fresh {
-                ui.ctx().request_repaint();
-            }
+        // Where it isn't in sight, they are in the middle.
+        let by = |p: Pop, key: &str| match near.as_ref().and_then(|n| Some((n, *n.ids.get(key)?))) {
+            Some((n, id)) => p.beside(&n.shown, id),
+            None => p,
+        };
+        if let Some(mut d) = self.draft.take_if(|d| d.area == area) {
             let mut more = false;
-            let mut pp = Pop::long("draft", "calendar-plus", "New event").wide(290.0).confirm(Some("Add")).can(!d.form.title.trim().is_empty());
-            if let Some(p) = d.at {
-                pp = pp.at(p + egui::vec2(8.0, 0.0));
-            }
-            let mut form = d.form.clone();
-            let p = pp.show(ui.ctx(), |ui| {
-                let enter = self.rows(ui, &now, &mut form, Of::Event, false, fresh);
+            let can = !d.form.title.trim().is_empty();
+            let key = d.occ(0.0).key();
+            let p = by(Pop::long("draft", "calendar-plus", "New event").wide(290.0).confirm(Some("Add")).can(can), &key).show(ui.ctx(), |ui| {
+                let enter = self.rows(ui, &now, &mut d.form, Of::Event, false, true);
                 more = ui.btn("panel-right", "Everything else", "Adds it, and opens the rest at the side").clicked();
                 enter
             });
-            d.form = form;
             let named = !d.form.title.trim().is_empty();
-            let done = matches!(p.ended, Some(pop::Ended::Done)) || p.inner || more || matches!(p.ended, Some(pop::Ended::Left)) && named && !ui.input(|i| i.key_pressed(egui::Key::Escape));
-            if done && (named || more) {
+            if more || named && (p.inner || p.ended == Some(pop::Ended::Done)) {
                 if d.form.calendar.is_empty() {
                     d.form.calendar = self.plan.items.make(cx, "calendar", obj(json!({"title": "Calendar", "hue": 205.0})), "").unwrap_or_default();
                 }
@@ -468,11 +487,11 @@ impl Calendar {
             }
             return;
         }
-        let Some((key, at)) = self.short.clone() else { return };
+        let Some(key) = self.short.clone() else { return };
         let Some(o) = self.plan.find(cx, &key) else { self.short = None; return };
         let mut more = false;
-        let p = Pop::long("short", "calendar", "Event").wide(290.0).at(if at.x.is_finite() { at + egui::vec2(8.0, 0.0) } else { pos2(200.0, 200.0) }).show(ui.ctx(), |ui| {
-            let enter = self.edit(ui, cx, area, &o, false, false);
+        let p = by(Pop::long("short", "calendar", "Event").wide(290.0), &key).show(ui.ctx(), |ui| {
+            let enter = self.edit(ui, cx, area, &o, false);
             more = ui.btn("panel-right", "Everything else", "Opens the rest at the side").clicked();
             enter
         });
@@ -481,12 +500,14 @@ impl Calendar {
         }
         if p.ended.is_some() || p.inner || more {
             self.short = None;
+            if let Some(f) = self.open_form.take_if(|f| !f.panel) {
+                self.put_down(cx, area, f);
+            }
         }
     }
 
     /// The menu of an event.
-    pub fn occ_menu(&mut self, ui: &mut Ui, cx: &mut Cx, o: &Occ) {
-        let Some(area) = self.ex.area(None) else { return };
+    pub fn occ_menu(&mut self, ui: &mut Ui, cx: &mut Cx, area: Area, o: &Occ) {
         pop::menu_title(ui, &o.title);
         if o.of == Of::Event {
             for (n, s) in Shows::ALL.iter().enumerate() {
@@ -514,11 +535,12 @@ impl Calendar {
 }
 
 impl Draft {
-    pub fn new(area: Area, a: i64, b: i64, plan: &crate::plan::Plan, at: Option<egui::Pos2>) -> Draft {
-        Draft { area, form: Form { start: a, end: b.max(a + 5 * MINUTE), calendar: plan.usual_calendar(), ..Default::default() }, at, fresh: 3 }
+    pub fn new(area: Area, a: i64, b: i64, plan: &crate::plan::Plan) -> Draft {
+        Draft { area, form: Form { start: a, end: b.max(a + 5 * MINUTE), calendar: plan.usual_calendar(), ..Default::default() } }
     }
-    pub fn whole(area: Area, d: jiff::civil::Date, plan: &crate::plan::Plan, now: &Now, at: Option<egui::Pos2>) -> Draft {
-        Draft { area, form: Form { start: day_start(d, now), end: day_start(add_days(d, 1), now), days: Some((d, d)), calendar: plan.usual_calendar(), ..Default::default() }, at, fresh: 3 }
+    /// From the first day to the last one.
+    pub fn whole(area: Area, a: Date, b: Date, plan: &crate::plan::Plan, now: &Now) -> Draft {
+        Draft { area, form: Form { start: day_start(a, now), end: day_start(add_days(b, 1), now), days: Some((a, b)), calendar: plan.usual_calendar(), ..Default::default() } }
     }
     pub fn occ(&self, hue: f32) -> Occ {
         let f = &self.form;

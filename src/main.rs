@@ -1,3 +1,3 @@
 fn main() {
-    umodo_sdk::serve(umodo_calendar::app);
+    umodo_sdk::run::serve(umodo_calendar::app);
 }

@@ -2,14 +2,14 @@
 
 use crate::repeat::{Repeat, starts};
 use jiff::civil::Date;
-use metalcore::widgets::time::add_days;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::rc::Rc;
-use trakore::MINUTE;
 use umodo_formats::time::utc_text;
-use umodo_kit::{Items, Past, Thing, day_of, day_start};
+use umodo_formats::types::record::{MINUTE, Rec};
+use umodo_formats::words::day::{add_days, days_between};
 use umodo_sdk::Cx;
+use umodo_sdk::kit::{Items, Past, Thing, day_of, day_start};
 
 /// Whose it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -174,7 +174,7 @@ impl Plan {
         let without = t.list("except");
         if t.flag("all-day") {
             let (Some(a), Some(b)) = (date(t, "start"), date(t, "end").or(date(t, "start"))) else { return };
-            let long = metalcore::widgets::time::days_between(a, b).max(0);
+            let long = days_between(a, b).max(0);
             let (fd, td) = (day_of(from, &now), day_of(to - 1, &now));
             let l = match &r {
                 Some(r) => r.days(a, add_days(fd, -long), add_days(td, 1)),
@@ -270,7 +270,7 @@ impl Plan {
             let at: i64 = at.parse().ok()?;
             let r = self.past.read(cx, track, at, at + 1).get(track)?.iter().find(|r| r.t == at)?.clone();
             match c {
-                Change::Time(a, _) => { self.past.put(cx, track, at, &trakore::Rec { t: *a, ..r })?; }
+                Change::Time(a, _) => { self.past.put(cx, track, at, &Rec { t: *a, ..r })?; }
                 Change::Gone => self.past.drop(cx, track, at),
                 _ => return None,
             }
@@ -298,7 +298,7 @@ impl Plan {
                     if whole
                         && let Some(mut r) = Repeat::read(t.whole("repeats")).filter(|r| !r.days.is_empty() && r.write() != json!("weekday"))
                     {
-                        let by = metalcore::widgets::time::days_between(day, day_of(*a, &now));
+                        let by = days_between(day, day_of(*a, &now));
                         r.days = r.days.iter().map(|d| (*d as i64 + by).rem_euclid(7) as u8).collect();
                         r.days.sort();
                         m.insert("repeats".into(), r.write());
@@ -306,7 +306,7 @@ impl Plan {
                     (m, *a)
                 }
                 Change::Days(a, b) => {
-                    let by = if whole { date(t, "start").map_or(0, |f| metalcore::widgets::time::days_between(day, f)) } else { 0 };
+                    let by = if whole { date(t, "start").map_or(0, |f| days_between(day, f)) } else { 0 };
                     (obj(json!({"start": add_days(*a, by).to_string(), "end": add_days(*b, by).to_string(), "all-day": true, "blocks": null})), day_start(*a, &now))
                 }
                 Change::Infos(m) => (m.clone(), o.start),

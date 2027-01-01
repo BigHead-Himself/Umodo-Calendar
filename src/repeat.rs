@@ -1,11 +1,12 @@
 //! When something happens again.
 
 use jiff::civil::{Date, DateTime, Weekday};
-use metalcore::widgets::time::{add_days, add_months, monday};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use umodo_formats::time::Now;
-use umodo_kit::{day_of, local, micros};
+use umodo_formats::words::WEEKDAYS;
+use umodo_formats::words::day::{add_days, add_months, monday};
+use umodo_sdk::kit::{day_of, local, micros};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -72,7 +73,7 @@ impl Repeat {
         let unit = ["day", "week", "month", "year"][self.unit as usize];
         let mut s = if self.unit == Unit::Week && self.days == WORK && self.every == 1 { "On work days".to_string() } else if self.every <= 1 { format!("Every {unit}") } else { format!("Every {} {unit}s", self.every) };
         if self.unit == Unit::Week && !self.days.is_empty() && self.days != WORK {
-            s += &format!(" on {}", self.days.iter().map(|d| metalcore::graph::WEEKDAYS[*d as usize % 7]).collect::<Vec<_>>().join(", "));
+            s += &format!(" on {}", self.days.iter().map(|d| WEEKDAYS[*d as usize % 7]).collect::<Vec<_>>().join(", "));
         }
         if let Some(u) = &self.until {
             s += &format!(" until {u}");
