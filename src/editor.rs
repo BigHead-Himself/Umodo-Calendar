@@ -5,6 +5,7 @@ use crate::repeat::{Repeat, Unit};
 use crate::{Calendar, Draft, Near};
 use jiff::civil::Date;
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 use umodo_formats::time::{Now, utc_text};
 use umodo_formats::types::record::{HOUR, MINUTE};
 use umodo_formats::words::day::{add_days, days_between};
@@ -42,6 +43,11 @@ pub struct Open {
     panel: bool,
 }
 
+/// How many minutes before it starts an event says so.
+pub fn reminders(t: &Thing) -> Vec<i64> {
+    t.whole("reminders").as_array().map(|a| a.iter().filter_map(|v| v.as_f64().map(|v| v as i64)).collect()).unwrap_or_else(|| t.number("reminders").map(|v| v as i64).into_iter().collect())
+}
+
 /// "10 min before"
 pub fn say_before(m: i64) -> String {
     match m {
@@ -67,7 +73,7 @@ impl Form {
         let mut f = Form { title: o.title.clone(), start: o.start, end: o.end, days: o.days, calendar: o.calendar.clone(), place: o.place.clone(), people: o.people.clone(), shows: o.shows, ..Default::default() };
         if let Some(t) = t {
             f.repeats = Repeat::read(t.whole("repeats"));
-            f.reminders = t.whole("reminders").as_array().map(|a| a.iter().filter_map(|v| v.as_f64().map(|v| v as i64)).collect()).unwrap_or_else(|| t.number("reminders").map(|v| v as i64).into_iter().collect());
+            f.reminders = reminders(t);
             f.notes = t.text("notes").into();
             f.tags = t.list("tag");
         }
@@ -107,6 +113,27 @@ impl Form {
 }
 
 impl Calendar {
+    /// The reminders after one moment and until another: when, how many minutes before, and what starts then.
+    pub fn reminders(&mut self, cx: &Cx, after: i64, until: i64) -> Vec<(i64, i64, Occ)> {
+        let of: HashMap<String, Vec<i64>> = self.plan.items.all().map(|t| (t.id.clone(), reminders(t))).filter(|x| !x.1.is_empty()).collect();
+        let Some(most) = of.values().flatten().max() else { return vec![] };
+        // By whole days, which the plan keeps.
+        let now = cx.now();
+        let (from, to) = (day_start(day_of(after, &now), &now), day_start(add_days(day_of(until + most * MINUTE, &now), 1), &now));
+        let all = self.plan.all(cx, from, to);
+        let mut l = vec![];
+        for o in all.iter().filter(|o| !self.plan.is_hidden(o)) {
+            for m in of.get(&o.id).into_iter().flatten() {
+                let at = o.start - m * MINUTE;
+                if at > after && at <= until {
+                    l.push((at, *m, o.clone()));
+                }
+            }
+        }
+        l.sort_by_key(|r| r.0);
+        l
+    }
+
     /// The rows of the editor: the first four, or all. `new`: its title is asked for first.
     fn rows(&mut self, ui: &mut Ui, now: &Now, f: &mut Form, of: Of, all: bool, new: bool) -> bool {
         let w = ui.available_width();

@@ -21,15 +21,41 @@ fn said(w: &World, text: &str) -> usize {
 #[test]
 fn events() {
     let w = World::with("calendar", vec![umodo_calendar::app]);
-    // It is always there: without any of its areas, the core knows what goes on now.
+    // Without any of its areas it doesn't run, and the core knows what goes on.
     let mut q = w.window("launcher", "main", json!({}));
-    q.shell.apps.wake();
+    w.ends(&mut q, "calendar");
+    w.second(&mut q);
     assert!(q.shell.apps.running.contains_key("calendar"));
+    w.ends(&mut q, "calendar");
+    assert!(w.held("calendar:").is_empty());
     let coffee = json!({"title": "Coffee", "start": "2026-11-18T14:20:00Z", "end": "2026-11-18T14:50:00Z"});
     let id = w.call("calendar", "item.say", json!({"acts": [{"is": "event", "set": coffee}]}))[0].clone();
-    until(&mut q, "it says what goes on", |_| w.held("calendar:") == ["calendar:busy", "calendar:now/Coffee"]);
+    let second = |_: &umodo_try::Quiet| w.core.look_after_apps();
+    until(&mut q, "the core knows what goes on", |q| { second(q); w.held("calendar:") == ["calendar:busy", "calendar:now/Coffee"] });
+    w.ends(&mut q, "calendar");
+    assert_eq!(w.held("calendar:"), ["calendar:busy", "calendar:now/Coffee"]);
     w.call("calendar", "item.say", json!({"acts": [{"item": id, "gone": true}]}));
-    until(&mut q, "it is over", |_| w.held("calendar:").is_empty());
+    until(&mut q, "it is over", |q| { second(q); w.held("calendar:").is_empty() });
+
+    // It is started for its reminders. One that comes late says how much time is left, and only once for each event.
+    let class = json!({"title": "Pottery class", "start": "2026-11-18T14:50:00Z", "end": "2026-11-18T15:50:00Z", "reminders": [5, 10, 15], "shows": "free"});
+    let id = w.call("calendar", "item.say", json!({"acts": [{"is": "event", "set": class}]}))[0].clone();
+    until(&mut q, "the core knows of it", |q| { second(q); w.core.left()["calendar"]["at"] == json!(w.core.now().at + 5 * 60_000_000) });
+    w.ends(&mut q, "calendar");
+    w.clock(&mut q, "14:35");
+    until(&mut q, "it is reminded of", |q| { second(q); q.says("Pottery class, in 15 min") });
+    assert_eq!(w.held("calendar:"), ["calendar:soon/Pottery class"]);
+    until(&mut q, "the next one is known", |_| w.core.left()["calendar"]["at"] == json!(w.core.now().at + 5 * 60_000_000));
+    w.ends(&mut q, "calendar");
+    w.clock(&mut q, "14:47");
+    until(&mut q, "it is reminded of again", |q| { second(q); q.says("Pottery class, in 3 min") });
+    assert!(!q.says("Pottery class, in 10 min") && !q.says("Pottery class, in 5 min"));
+    w.clock(&mut q, "14:51");
+    w.second(&mut q);
+    assert_eq!(w.held("calendar:"), ["calendar:now/Pottery class", "calendar:soon/Grading, first half"]);
+    w.ends(&mut q, "calendar");
+    w.call("calendar", "item.say", json!({"acts": [{"item": id, "gone": true}]}));
+    w.clock(&mut q, "14:30");
     drop(q);
     let mut q = w.window("calendar", "explore", json!({}));
     q.size(1500.0, 900.0);

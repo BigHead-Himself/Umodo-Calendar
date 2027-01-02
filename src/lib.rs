@@ -17,14 +17,15 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use umodo_formats::time::utc_text;
 use umodo_formats::types::info::ViewKind;
 use umodo_formats::types::record::{DAY, HOUR, MINUTE, SECOND};
-use umodo_formats::words::day::{add_days, monday};
+use umodo_formats::words::day::{add_days, monday, say};
+use umodo_formats::words::duration;
 use umodo_sdk::explore::{Did, Explorer, InfoKind, Item, Kind, Listed, Saved, Shown, Timed};
 use umodo_sdk::kit::{Period, Scale, at_day, day_of, day_start, ms_of_day, read};
 use umodo_sdk::parts::kit::{Added, Quick};
 use umodo_sdk::parts::{Btn, Choice, Drop, Month, Pop, row};
 use umodo_sdk::run::{App, View};
 use umodo_sdk::ui::{Response, Ui};
-use umodo_sdk::{Args, Area, Command, Context, Cx, Division, Edge, Manifest, Panel, Run, Section, SetBy, Setting};
+use umodo_sdk::{Args, Area, Command, Context, Cx, Division, Edge, Manifest, Meanwhile, Panel, Run, Section, SetBy, Setting, While};
 
 /// The saved searches, and how much time they show.
 pub const SEEKS: [(&str, Scale); 5] = [("Day", Scale::Day), ("Week", Scale::Week), ("Month", Scale::Month), ("Agenda", Scale::Day), ("Year", Scale::Year)];
@@ -72,9 +73,8 @@ pub struct Calendar {
     pub task_find: String,
     /// A date is asked for, and which month is in sight there.
     going: Option<(Area, Date)>,
-    /// The contexts of what goes on now.
-    held: Vec<String>,
-    reminded: i64,
+    /// The core has said that reminders are due since this moment.
+    due: Option<i64>,
 }
 
 pub fn app() -> Box<dyn App> {
@@ -98,8 +98,7 @@ pub fn app() -> Box<dyn App> {
         leaving: None,
         task_find: String::new(),
         going: None,
-        held: vec![],
-        reminded: 0,
+        due: None,
     })
 }
 
@@ -458,65 +457,69 @@ impl App for Calendar {
                 Setting::new("Month", "weeks", "Numbers of the weeks", "At the left of each week", SetBy::Switch, json!(true)),
             ],
             tips: vec!["Drag over free time to make an event.".into(), "With an event selected, drag with Shift over free time to give it more, also after a gap. With Alt you take time away.".into(), "Hold Alt and turn the wheel to make the hours taller.".into()],
-            awake: true,
             ..Manifest::new("calendar", "Calendar", "calendar-days", 160.0, "Events, and whatever else has a time in other apps")
         }
     }
 
     fn start(&mut self, cx: &mut Cx) {
         self.event(cx, "settings", &Value::Null);
-        self.reminded = cx.now().at;
     }
 
-    /// Reminders, and what goes on now. The next one is when something begins or ends.
+    /// Reminders, once the core has said that it is time, and what they are about is there.
     fn beat(&mut self, cx: &mut Cx) -> Option<f64> {
         self.plan.items.keep(cx);
+        if self.plan.items.waits.is_none()
+            && let Some(from) = self.due.take()
+        {
+            let now = cx.now();
+            let mut l = self.reminders(cx, from - 1, now.at);
+            // They can come late: then what is long over doesn't matter any more, and of several for an event the last one is enough.
+            let mut seen = HashSet::new();
+            l.reverse();
+            l.retain(|r| r.2.end > now.at - DAY && seen.insert(r.2.key()));
+            for (at, m, o) in l.iter().rev() {
+                let left = o.start - now.at;
+                let text = match m {
+                    0 if now.at - at < MINUTE => "now".into(),
+                    m if now.at - at < MINUTE => format!("in {}", editor::say_before(*m).trim_end_matches(" before")),
+                    _ if left >= MINUTE => format!("in {}", duration(left as f64)),
+                    _ => format!("{}, {}", say(day_of(o.start, &now), day_of(now.at, &now)), self.say_time(o, &now)),
+                };
+                cx.remind("bell", &o.title, &text);
+            }
+        }
+        None
+    }
+
+    /// For the next days the core knows by itself when what goes on, and when the next reminder is due.
+    fn meanwhile(&mut self, cx: &mut Cx) -> Option<Meanwhile> {
+        if self.plan.items.waits.is_some() || self.due.is_some() {
+            return None;
+        }
         let now = cx.now();
-        let l = self.plan.between(cx, now.at - DAY, now.at + 8 * DAY);
-        let mut next = now.at + 10 * MINUTE;
-        let mut then = |t: i64| if t > now.at { next = next.min(t) };
-        let mut held = vec![];
-        for o in l.iter().filter(|o| o.days.is_none()) {
-            for p in o.pieces() {
-                then(p.0);
-                then(p.1);
-                if p.0 <= now.at && now.at < p.1 {
-                    held.push(format!("calendar:now/{}", o.title));
-                    if o.shows == Shows::Busy {
-                        held.push("calendar:busy".into());
-                    }
+        let today = day_of(now.at, &now);
+        let (from, to) = (day_start(today, &now), day_start(add_days(today, 8), &now));
+        let mut holds = vec![];
+        for o in self.plan.between(cx, from, to).iter().filter(|o| o.days.is_none()) {
+            for (a, b) in o.pieces() {
+                holds.push(While::new(format!("calendar:now/{}", o.title), a, b));
+                if o.shows == Shows::Busy {
+                    holds.push(While::new("calendar:busy", a, b));
                 }
             }
-            then(o.start - 15 * MINUTE);
-            if o.start > now.at && o.start <= now.at + 15 * MINUTE {
-                held.push(format!("calendar:soon/{}", o.title));
-            }
+            holds.push(While::new(format!("calendar:soon/{}", o.title), o.start - 15 * MINUTE, o.start));
         }
-        // Reminders that have come since the last time.
-        for o in &l {
-            let Some(t) = self.plan.items.get(&o.id).filter(|t| !t.whole("reminders").is_null()) else { continue };
-            for m in Form::of(o, Some(t)).reminders {
-                let at = o.start - m * MINUTE;
-                then(at);
-                if at > self.reminded && at <= now.at {
-                    cx.remind("bell", &o.title, &if m == 0 { "now".to_string() } else { format!("in {}", editor::say_before(m).trim_end_matches(" before")) });
-                }
-            }
-        }
-        self.reminded = self.reminded.max(now.at);
-        for h in &held {
-            cx.context(h);
-        }
-        if held != self.held {
-            self.held = held;
-            cx.waker.wake();
-        }
-        Some((next - now.at) as f64 / SECOND as f64 + 0.05)
+        // All of this is made anew while a day of it is left.
+        let at = self.reminders(cx, now.at, to).first().map_or(i64::MAX, |r| r.0).min(to - DAY);
+        Some(Meanwhile { at: Some(at), holds, things: self.plan.items.kinds(), tracks: vec!["food.meal".into()], ..Default::default() })
     }
 
     fn event(&mut self, cx: &mut Cx, name: &str, with: &Value) {
         self.plan.past.event(name, with);
         self.plan.items.event(name);
+        if name == "due" {
+            self.due = with["at"].as_i64();
+        }
         if name == "settings"
             && let Ok(v) = cx.call("settings", Value::Null)
         {
