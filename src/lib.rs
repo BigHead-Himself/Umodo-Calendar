@@ -67,6 +67,9 @@ pub struct Calendar {
     pub menu: Option<Occ>,
     pub over: &'static str,
     pub recorded: bool,
+    /// How long a new event is, and whether weeks have their numbers at the left.
+    pub long: i64,
+    pub numbers: bool,
     pub small: Option<(Date, Date)>,
     pub naming: Option<Naming>,
     pub leaving: Option<(String, String)>,
@@ -93,6 +96,8 @@ pub fn app() -> Box<dyn App> {
         menu: None,
         over: "",
         recorded: false,
+        long: 30 * MINUTE,
+        numbers: true,
         small: None,
         naming: None,
         leaving: None,
@@ -197,7 +202,7 @@ impl Calendar {
                 f.end = match (r.to, r.long) {
                     (Some(t), _) if t > ms => at_day(day, t, &now),
                     (_, Some(l)) => f.start + l * 1000,
-                    _ => f.start + self.long_day(cx),
+                    _ => f.start + self.long,
                 };
             }
             // Without a time, it takes the whole day.
@@ -345,7 +350,7 @@ impl Calendar {
             "event-previous" => self.walk(cx, area, -1),
             "new" => {
                 let a = self.free_hour(p.day, cx);
-                self.draft = Some(Draft::new(area, a, a + self.long_day(cx), &self.plan));
+                self.draft = Some(Draft::new(area, a, a + self.long, &self.plan));
             }
             "quick" => if let Some(s) = self.sights.get_mut(&area) { s.quick.focus = true },
             "delete" => if let Some(o) = self.chosen(cx, area) { self.change(cx, area, &o, Change::Gone) },
@@ -529,6 +534,8 @@ impl App for Calendar {
                 self.plan.hide("", false);
             }
             self.recorded = v["recorded"].as_bool().unwrap_or(false);
+            self.long = v["length"].as_f64().map_or(30, |m| m as i64).max(5) * MINUTE;
+            self.numbers = v["weeks"].as_bool().unwrap_or(true);
         }
     }
 

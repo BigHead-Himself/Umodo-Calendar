@@ -25,7 +25,6 @@ impl Calendar {
         let now = cx.now();
         let today = day_of(now.at, &now);
         let p = self.ex.period(area)?;
-        let numbers = cx.call("setting", serde_json::json!({"name": "weeks"})).ok().and_then(|v| v.as_bool()).unwrap_or(true);
         let find = self.find(area);
         let chosen = self.sights.get(&area)?.chosen.clone();
         let (from, to) = Weeks::span(p.day);
@@ -54,7 +53,7 @@ impl Calendar {
         }
         let lit = chosen.as_ref().and_then(|c| ids.get(c)).copied();
         let mut month = p.day;
-        let done = Weeks::new("month", &mut month, today, stays).chosen(lit).day(Some(p.day)).numbers(numbers).show(ui);
+        let done = Weeks::new("month", &mut month, today, stays).chosen(lit).day(Some(p.day)).numbers(self.numbers).show(ui);
         if month != p.day {
             self.ex.set_period(area, Period::new(p.scale, month));
         }

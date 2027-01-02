@@ -112,7 +112,7 @@ impl Calendar {
             self.recorded(cx, &days, &mut lanes, view);
         }
 
-        let long = self.long_day(cx);
+        let long = self.long;
         let lit = chosen.as_ref().and_then(|c| ids.get(c)).copied();
         let tip = if days.len() == 1 { "Show the week" } else { "Show only this day" };
         let done = Lanes::new("days", &lanes, &mut view, (0.0, DAY as f64)).now(wall(now.at, &now)).down(true).hours().within().share().edit(STEP as f64).chosen(lit).tops(tops).name_tip(tip).takes(&["task"], long as f64).show(ui);
@@ -245,11 +245,6 @@ impl Calendar {
                 lane.side.push(Span { id: 0, from, to, text: app.into(), color: theme().hue(hue), about, ..Default::default() });
             }
         }
-    }
-
-    /// How long a new event is.
-    pub fn long_day(&self, cx: &Cx) -> i64 {
-        cx.call("setting", serde_json::json!({"name": "length"})).ok().and_then(|v| v.as_f64()).map_or(30, |m| m as i64).max(5) * MINUTE
     }
 
     /// The next full hour of a day, or one in the morning if that is another day than today.

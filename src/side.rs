@@ -199,7 +199,7 @@ impl Calendar {
             if resp.double_clicked() {
                 let d = self.ex.period(area).map(|p| p.day).unwrap_or_default();
                 let a = self.free_hour(d, cx);
-                let long = if hours > 0.0 { (hours * 3600e6) as i64 } else { self.long_day(cx) };
+                let long = if hours > 0.0 { (hours * 3600e6) as i64 } else { self.long };
                 self.plan_task(cx, std::slice::from_ref(&id), a, long);
                 self.choose(area, &format!("{id}@{a}"));
             }
